@@ -93,8 +93,8 @@
     "@types/bcrypt": "6.0.0",
     "@types/node": "22.14.1",
     "@types/react": "19.2.7",
-    "@vitest/coverage-v8": "4.1.11",
-    "@vitest/ui": "4.1.11",
+    "@vitest/coverage-v8": "4.1.12",
+    "@vitest/ui": "4.1.12",
     "bcrypt": "6.0.0",
     "drizzle-kit": "0.31.8",
     "esbuild": "0.25.2",
@@ -103,6 +103,6 @@
     "tsx": "4.19.3",
     "typescript": "5.8.3",
     "typescript-eslint": "8.53.0",
-    "vitest": "4.1.11"
+    "vitest": "4.1.12"
   }
 }
