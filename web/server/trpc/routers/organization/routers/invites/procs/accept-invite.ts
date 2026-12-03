@@ -5,7 +5,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure } from "../../../../../../lib/trpc";
 import { nanoid } from "nanoid";
-import { syncSubscriptionSeats, isActiveStripeSubscription, FREE_PLAN_CONFIG } from "../../../../../../lib/stripe";
+import { syncSubscriptionSeats, isActiveStripeSubscription, FREE_PLAN_CONFIG, effectiveMaxMembers } from "../../../../../../lib/stripe";
 
 export const acceptInviteProcedure = protectedProcedure
   .input(z.object({ invitationId: z.string() }))
@@ -40,9 +40,10 @@ export const acceptInviteProcedure = protectedProcedure
     // default only when no subscription record exists.
     const currentMemberCount = organization?.members.length ?? 0;
     const plan = organization?.OrganizationSubscription?.plan;
-    const dbMaxMembers = organization?.OrganizationSubscription?.maxMembers;
-    const maxMembers = Number.isFinite(dbMaxMembers)
-      ? (dbMaxMembers as number)
+    // A platform-admin seat override wins over the plan cap.
+    const subscription = organization?.OrganizationSubscription;
+    const maxMembers = subscription
+      ? effectiveMaxMembers(subscription)
       : FREE_PLAN_CONFIG.maxMembers;
 
     if (currentMemberCount >= maxMembers) {

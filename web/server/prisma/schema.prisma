@@ -150,6 +150,10 @@ model OrganizationSubscription {
   stripeSubscriptionId String
   plan                 SubscriptionPlan
   maxMembers           Int              @map("seats")
+  // Platform-admin seat cap that wins over the plan's maxMembers. Plan changes
+  // (Stripe webhooks, downgrades) rewrite maxMembers but never touch this, so
+  // a granted seat count survives them. Null means "use the plan cap".
+  seatOverride         Int?             @map("seats_override")
   usageLimits          Json // flexible, so you can customize per org
   createdAt            DateTime         @default(now())
   updatedAt            DateTime         @updatedAt

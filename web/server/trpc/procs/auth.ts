@@ -1,6 +1,10 @@
 import { limitsSchema } from "../../lib/limits";
 import { publicProcedure } from "../../lib/trpc";
-import { EDU_SUBSCRIPTION_ID, needsBillingSetup } from "../../lib/stripe";
+import {
+  EDU_SUBSCRIPTION_ID,
+  effectiveMaxMembers,
+  needsBillingSetup,
+} from "../../lib/stripe";
 
 export const enhancedAuthProcedure = publicProcedure.query(async ({ ctx }) => {
   // Get session from the context
@@ -49,6 +53,7 @@ export const enhancedAuthProcedure = publicProcedure.query(async ({ ctx }) => {
         select: {
           plan: true,
           maxMembers: true,
+          seatOverride: true,
           usageLimits: true,
           stripeSubscriptionId: true,
         },
@@ -68,7 +73,10 @@ export const enhancedAuthProcedure = publicProcedure.query(async ({ ctx }) => {
     activeOrganization?.OrganizationSubscription
       ? {
           plan: activeOrganization.OrganizationSubscription.plan,
-          maxMembers: activeOrganization.OrganizationSubscription.maxMembers,
+          // The cap the UI shows is the one accept-invite enforces.
+          maxMembers: effectiveMaxMembers(
+            activeOrganization.OrganizationSubscription
+          ),
           usageLimits: limitsSchema.parse(
             activeOrganization.OrganizationSubscription.usageLimits
           ),

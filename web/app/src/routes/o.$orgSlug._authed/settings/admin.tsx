@@ -1,6 +1,11 @@
 import { SettingsLayout } from "@/components/layout/settings/layout";
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { trpc } from "@/utils/trpc";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,6 +42,25 @@ function RouteComponent() {
     retry: false,
   });
 
+  const queryClient = useQueryClient();
+  const seatsMutation = useMutation(
+    trpc.admin.setSeatOverride.mutationOptions({
+      onSuccess: (data, variables) => {
+        toast.success(
+          variables.seats === null
+            ? `Seat override cleared (plan cap ${data.maxMembers})`
+            : `Seat cap set to ${variables.seats}`,
+        );
+        queryClient.invalidateQueries({
+          queryKey: trpc.admin.listOrganizations.queryKey(),
+        });
+      },
+      onError: (error) => {
+        toast.error(error.message);
+      },
+    }),
+  );
+
   const checkoutMutation = useMutation(
     trpc.admin.createCheckoutSession.mutationOptions({
       onSuccess: (data) => {
@@ -71,7 +95,9 @@ function RouteComponent() {
           <p className="text-sm text-muted-foreground">
             Platform admin only. Open a Pro checkout for any organization and
             enter the promotion code on the Stripe page. You are not added to
-            the organization, and the owner becomes the Stripe customer.
+            the organization, and the owner becomes the Stripe customer. Use
+            the pencil in the Seats column to grant a seat cap that persists
+            across plan changes.
           </p>
         </div>
 
@@ -104,6 +130,14 @@ function RouteComponent() {
                 }
                 onUpgrade={(organizationId) =>
                   checkoutMutation.mutate({ organizationId })
+                }
+                pendingSeatsOrganizationId={
+                  seatsMutation.isPending
+                    ? seatsMutation.variables?.organizationId
+                    : undefined
+                }
+                onSetSeats={(organizationId, seats) =>
+                  seatsMutation.mutate({ organizationId, seats })
                 }
               />
             )}

@@ -37,6 +37,18 @@ export const PRO_PLAN_CONFIG = {
   trainingHoursPerMonth: 999999, // Effectively unlimited
 };
 
+/**
+ * The member cap actually enforced for an org: a platform-admin seat override
+ * when one is set, otherwise the plan cap. Plan changes only ever rewrite
+ * `maxMembers`, so an override persists across upgrades and downgrades.
+ */
+export function effectiveMaxMembers(subscription: {
+  maxMembers: number;
+  seatOverride: number | null;
+}): number {
+  return subscription.seatOverride ?? subscription.maxMembers;
+}
+
 // Sentinel value for cancelled subscriptions (field is non-nullable in schema)
 export const CANCELLED_SUBSCRIPTION_ID = "cancelled";
 

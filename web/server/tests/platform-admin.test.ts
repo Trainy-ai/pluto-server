@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     member: { findFirst: vi.fn(), count: vi.fn() },
     organization: { findUnique: vi.fn(), findMany: vi.fn() },
+    organizationSubscription: { findUnique: vi.fn(), update: vi.fn() },
   },
 }));
 
@@ -40,7 +41,7 @@ vi.mock('stripe', () => ({
 }));
 
 import { isPlatformAdmin } from '../lib/platform-admin';
-import { needsBillingSetup } from '../lib/stripe';
+import { effectiveMaxMembers, needsBillingSetup } from '../lib/stripe';
 import { adminRouter } from '../trpc/routers/admin/router';
 import { billingRouter } from '../trpc/routers/organization/routers/billing/router';
 
@@ -161,7 +162,12 @@ describe('admin.listOrganizations', () => {
         createdAt: new Date('2026-01-01'),
         _count: { members: 3 },
         members: [{ user: { name: 'Owner', email: 'owner@customer.com' } }],
-        OrganizationSubscription: { plan: 'PRO', stripeSubscriptionId: 'edu' },
+        OrganizationSubscription: {
+          plan: 'PRO',
+          stripeSubscriptionId: 'edu',
+          maxMembers: 10,
+          seatOverride: 25,
+        },
       },
       {
         id: 'org_orphan',
@@ -187,6 +193,9 @@ describe('admin.listOrganizations', () => {
         plan: 'PRO',
         isEducationPlan: true,
         needsBillingSetup: false,
+        planMaxMembers: 10,
+        seatOverride: 25,
+        effectiveMaxMembers: 25,
       },
       {
         id: 'org_orphan',
@@ -198,6 +207,9 @@ describe('admin.listOrganizations', () => {
         plan: null,
         isEducationPlan: false,
         needsBillingSetup: false,
+        planMaxMembers: null,
+        seatOverride: null,
+        effectiveMaxMembers: null,
       },
     ]);
   });
@@ -419,5 +431,84 @@ describe('organization.billing for a PRO org provisioned by hand', () => {
     await expect(
       callerFor(CUSTOMER).billing.createCheckoutSession({ organizationId: 'org_customer' }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+});
+
+describe('effectiveMaxMembers', () => {
+  it('uses the admin override when set, otherwise the plan cap', () => {
+    expect(effectiveMaxMembers({ maxMembers: 10, seatOverride: 25 })).toBe(25);
+    expect(effectiveMaxMembers({ maxMembers: 10, seatOverride: null })).toBe(10);
+    // An override can also lower the cap below the plan's.
+    expect(effectiveMaxMembers({ maxMembers: 10, seatOverride: 3 })).toBe(3);
+  });
+});
+
+describe('admin.setSeatOverride', () => {
+  beforeEach(() => {
+    mocks.prisma.organizationSubscription.findUnique.mockReset();
+    mocks.prisma.organizationSubscription.update.mockReset();
+  });
+
+  it('writes only the override column, never the plan cap', async () => {
+    mocks.prisma.organizationSubscription.findUnique.mockResolvedValue({ id: 'sub_row' });
+    mocks.prisma.organizationSubscription.update.mockResolvedValue({
+      maxMembers: 10,
+      seatOverride: 25,
+    });
+
+    const result = await callerFor(ADMIN).admin.setSeatOverride({
+      organizationId: 'org_customer',
+      seats: 25,
+    });
+
+    expect(result).toEqual({ maxMembers: 10, seatOverride: 25 });
+    expect(mocks.prisma.organizationSubscription.update).toHaveBeenCalledWith({
+      where: { organizationId: 'org_customer' },
+      data: { seatOverride: 25 },
+      select: { maxMembers: true, seatOverride: true },
+    });
+  });
+
+  it('clears the override with null', async () => {
+    mocks.prisma.organizationSubscription.findUnique.mockResolvedValue({ id: 'sub_row' });
+    mocks.prisma.organizationSubscription.update.mockResolvedValue({
+      maxMembers: 10,
+      seatOverride: null,
+    });
+
+    await callerFor(ADMIN).admin.setSeatOverride({
+      organizationId: 'org_customer',
+      seats: null,
+    });
+
+    expect(mocks.prisma.organizationSubscription.update.mock.calls[0][0].data).toEqual({
+      seatOverride: null,
+    });
+  });
+
+  it('rejects zero, negative and fractional seat counts', async () => {
+    for (const seats of [0, -1, 2.5]) {
+      await expect(
+        callerFor(ADMIN).admin.setSeatOverride({ organizationId: 'org_customer', seats })
+      ).rejects.toThrow();
+    }
+    expect(mocks.prisma.organizationSubscription.update).not.toHaveBeenCalled();
+  });
+
+  it('returns NOT_FOUND for an org without a subscription record', async () => {
+    mocks.prisma.organizationSubscription.findUnique.mockResolvedValue(null);
+
+    await expect(
+      callerFor(ADMIN).admin.setSeatOverride({ organizationId: 'org_orphan', seats: 5 })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(mocks.prisma.organizationSubscription.update).not.toHaveBeenCalled();
+  });
+
+  it('forbids a non-admin without touching the database', async () => {
+    await expect(
+      callerFor(CUSTOMER).admin.setSeatOverride({ organizationId: 'org_customer', seats: 50 })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(mocks.prisma.organizationSubscription.findUnique).not.toHaveBeenCalled();
+    expect(mocks.prisma.organizationSubscription.update).not.toHaveBeenCalled();
   });
 });

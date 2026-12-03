@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { OrganizationRole, type Prisma } from "@prisma/client";
 import { platformAdminProcedure } from "../../../../lib/trpc";
-import { EDU_SUBSCRIPTION_ID, needsBillingSetup } from "../../../../lib/stripe";
+import {
+  EDU_SUBSCRIPTION_ID,
+  effectiveMaxMembers,
+  needsBillingSetup,
+} from "../../../../lib/stripe";
 
 const PAGE_SIZE = 50;
 
@@ -48,24 +52,38 @@ export const listOrganizationsProcedure = platformAdminProcedure
           select: { user: { select: { name: true, email: true } } },
         },
         OrganizationSubscription: {
-          select: { plan: true, stripeSubscriptionId: true },
+          select: {
+            plan: true,
+            stripeSubscriptionId: true,
+            maxMembers: true,
+            seatOverride: true,
+          },
         },
       },
     });
 
-    return organizations.map((organization) => ({
-      id: organization.id,
-      name: organization.name,
-      slug: organization.slug,
-      createdAt: organization.createdAt,
-      memberCount: organization._count.members,
-      owner: organization.members[0]?.user ?? null,
-      plan: organization.OrganizationSubscription?.plan ?? null,
-      isEducationPlan:
-        organization.OrganizationSubscription?.stripeSubscriptionId ===
-        EDU_SUBSCRIPTION_ID,
-      needsBillingSetup: organization.OrganizationSubscription
-        ? needsBillingSetup(organization.OrganizationSubscription)
-        : false,
-    }));
+    return organizations.map((organization) => {
+      const subscription = organization.OrganizationSubscription;
+      return {
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        createdAt: organization.createdAt,
+        memberCount: organization._count.members,
+        owner: organization.members[0]?.user ?? null,
+        plan: subscription?.plan ?? null,
+        isEducationPlan:
+          subscription?.stripeSubscriptionId === EDU_SUBSCRIPTION_ID,
+        needsBillingSetup: subscription
+          ? needsBillingSetup(subscription)
+          : false,
+        // Seat cap: the plan's, the admin override (if any), and the one
+        // accept-invite actually enforces.
+        planMaxMembers: subscription?.maxMembers ?? null,
+        seatOverride: subscription?.seatOverride ?? null,
+        effectiveMaxMembers: subscription
+          ? effectiveMaxMembers(subscription)
+          : null,
+      };
+    });
   });
