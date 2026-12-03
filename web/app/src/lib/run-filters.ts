@@ -19,7 +19,9 @@ export interface FilterCondition {
   values: unknown[];
 }
 
-export type MetricAggregation = "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE";
+import { formatAggregation, type MetricAggregation } from "./metric-aggregation";
+
+export type { MetricAggregation };
 
 export interface RunFilter {
   id: string;
@@ -401,7 +403,7 @@ function formatCondition(
 export function formatFilterChip(filter: RunFilter): string {
   let field = FIELD_LABEL_MAP.get(`${filter.source}:${filter.field}`) ?? filter.field;
   if (filter.source === "metric" && filter.aggregation) {
-    field = `${filter.field} (${filter.aggregation})`;
+    field = `${filter.field} (${formatAggregation(filter.aggregation)})`;
   }
   const primary = formatCondition(filter.dataType, filter.operator, filter.values);
 

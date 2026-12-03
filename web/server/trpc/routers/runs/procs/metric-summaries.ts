@@ -1,9 +1,8 @@
 import { z } from "zod";
+import { metricAggregationSchema } from "../../../../lib/metric-aggregation";
 import { protectedOrgProcedure } from "../../../../lib/trpc";
-import { queryMetricSummariesBatch, type MetricAggregation } from "../../../../lib/queries/metric-summaries";
+import { queryMetricSummariesBatch } from "../../../../lib/queries/metric-summaries";
 import { sqidDecode } from "../../../../lib/sqid";
-
-const aggregationEnum = z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]);
 
 /**
  * Batch fetch metric summaries for visible runs.
@@ -18,7 +17,7 @@ export const metricSummariesProcedure = protectedOrgProcedure
       metrics: z.array(
         z.object({
           logName: z.string(),
-          aggregation: aggregationEnum,
+          aggregation: metricAggregationSchema,
         })
       ),
     })
@@ -34,7 +33,7 @@ export const metricSummariesProcedure = protectedOrgProcedure
     const resultMap = await queryMetricSummariesBatch(ctx.clickhouse, {
       organizationId: input.organizationId,
       projectName: input.projectName,
-      metrics: input.metrics as { logName: string; aggregation: MetricAggregation }[],
+      metrics: input.metrics,
       runIds: numericRunIds,
     });
 

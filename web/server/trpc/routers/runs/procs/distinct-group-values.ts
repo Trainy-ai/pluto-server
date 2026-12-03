@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { metricAggregationSchema } from "../../../../lib/metric-aggregation";
 import { protectedOrgProcedure } from "../../../../lib/trpc";
 import { getCached, setCached, buildBatchCacheKey } from "../../../../lib/cache";
 import {
@@ -49,7 +50,7 @@ const fieldFilterSchema = z.object({
 
 const metricFilterSchema = z.object({
   logName: z.string(),
-  aggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]),
+  aggregation: metricAggregationSchema,
   operator: z.string(),
   values: z.array(z.any()),
 });
@@ -167,7 +168,7 @@ export const distinctGroupValuesProcedure = protectedOrgProcedure
       sortField: z.string().optional(),
       sortSource: z.enum(["system", "config", "systemMetadata", "metric"]).optional(),
       sortDirection: z.enum(["asc", "desc"]).optional(),
-      sortAggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]).optional(),
+      sortAggregation: metricAggregationSchema.optional(),
       // Optional override for config/systemMetadata sort. When omitted,
       // the proc auto-probes `project_column_keys` for the (source, key)
       // pair — keeps the frontend wiring trivial. Only matters when the
@@ -184,7 +185,7 @@ export const distinctGroupValuesProcedure = protectedOrgProcedure
       aggregateColumns: z.array(z.object({
         source: z.enum(["system", "config", "systemMetadata", "metric"]),
         field: z.string(),
-        aggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]).optional(),
+        aggregation: metricAggregationSchema.optional(),
         dataType: z.enum(["text", "number", "date", "option"]).optional(),
       })).optional(),
     })

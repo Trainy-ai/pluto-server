@@ -18,11 +18,13 @@ import {
 } from "@/components/ui/command";
 import { Check, ChevronRight, Loader2, Settings2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SUMMARY_AGGREGATION_OPTIONS, formatAggregation, parseTailWindow } from "@/lib/metric-aggregation";
 import {
   type ColumnConfig,
   type MetricAggregation,
   ALL_SYSTEM_COLUMNS,
 } from "../../~hooks/use-column-config";
+import { TailAvgOption } from "./components/tail-avg-option";
 
 function ColumnCheckbox({ selected, size = "md" }: { selected: boolean; size?: "md" | "sm" }) {
   const s = size === "sm"
@@ -35,14 +37,6 @@ function ColumnCheckbox({ selected, size = "md" }: { selected: boolean; size?: "
     </div>
   );
 }
-
-const METRIC_AGGREGATIONS: { value: MetricAggregation; label: string }[] = [
-  { value: "LAST", label: "Last" },
-  { value: "MIN", label: "Min" },
-  { value: "MAX", label: "Max" },
-  { value: "AVG", label: "Avg" },
-  { value: "VARIANCE", label: "Variance" },
-];
 
 interface ColumnPickerProps {
   columns: ColumnConfig[];
@@ -95,6 +89,13 @@ export function ColumnPicker({
 
   const isSelected = (source: ColumnConfig["source"], id: string, aggregation?: MetricAggregation) =>
     columns.some((c) => c.source === source && c.id === id && c.aggregation === aggregation);
+
+  /** Windows of the tail-average columns already added for a metric. */
+  const tailWindowsFor = (metricName: string) =>
+    columns
+      .filter((c) => c.source === "metric" && c.id === metricName && c.aggregation)
+      .map((c) => parseTailWindow(c.aggregation!))
+      .filter((w): w is number => w !== null);
 
   return (
     <Popover
@@ -170,11 +171,12 @@ export function ColumnPicker({
                     isExpanded={expandedMetric === name}
                     onExpand={() => setExpandedMetric(expandedMetric === name ? null : name)}
                     isSelected={(agg) => isSelected("metric", name, agg)}
+                    tailWindows={tailWindowsFor(name)}
                     onToggle={(agg) =>
                       onColumnToggle({
                         id: name,
                         source: "metric",
-                        label: `${name} (${agg})`,
+                        label: `${name} (${formatAggregation(agg)})`,
                         aggregation: agg,
                       })
                     }
@@ -252,11 +254,12 @@ export function ColumnPicker({
                         isExpanded={expandedMetric === name}
                         onExpand={() => setExpandedMetric(expandedMetric === name ? null : name)}
                         isSelected={(agg) => isSelected("metric", name, agg)}
+                        tailWindows={tailWindowsFor(name)}
                         onToggle={(agg) =>
                           onColumnToggle({
                             id: name,
                             source: "metric",
-                            label: `${name} (${agg})`,
+                            label: `${name} (${formatAggregation(agg)})`,
                             aggregation: agg,
                           })
                         }
@@ -330,7 +333,7 @@ export function ColumnPicker({
                 <div className="mb-2 flex flex-wrap gap-1">
                   {columns.map((col) => (
                     <Badge
-                      key={`${col.source}-${col.id}`}
+                      key={`${col.source}-${col.id}-${col.aggregation ?? ""}`}
                       variant="secondary"
                       className="max-w-full gap-1 pr-1 text-xs"
                     >
@@ -369,6 +372,7 @@ function MetricExpandableItem({
   isExpanded,
   onExpand,
   isSelected,
+  tailWindows,
   onToggle,
   showBadge,
 }: {
@@ -376,10 +380,11 @@ function MetricExpandableItem({
   isExpanded: boolean;
   onExpand: () => void;
   isSelected: (agg: MetricAggregation) => boolean;
+  tailWindows: number[];
   onToggle: (agg: MetricAggregation) => void;
   showBadge?: boolean;
 }) {
-  const selectedCount = METRIC_AGGREGATIONS.filter((a) => isSelected(a.value)).length;
+  const selectedCount = SUMMARY_AGGREGATION_OPTIONS.filter((a) => isSelected(a.value)).length + tailWindows.length;
 
   return (
     <>
@@ -399,7 +404,7 @@ function MetricExpandableItem({
       </CommandItem>
       {isExpanded && (
         <div className="ml-4 border-l pl-2">
-          {METRIC_AGGREGATIONS.map((agg) => {
+          {SUMMARY_AGGREGATION_OPTIONS.map((agg) => {
             const selected = isSelected(agg.value);
             return (
               <CommandItem
@@ -413,6 +418,26 @@ function MetricExpandableItem({
               </CommandItem>
             );
           })}
+          {tailWindows.map((window) => (
+            <CommandItem
+              key={`${metricName}-tail-${window}`}
+              value={`metric ${metricName} TAIL_AVG:${window}`}
+              onSelect={() => onToggle(`TAIL_AVG:${window}`)}
+              className="h-7 text-xs"
+            >
+              <ColumnCheckbox selected size="sm" />
+              <span>Tail avg (last {window} steps)</span>
+            </CommandItem>
+          ))}
+          <TailAvgOption
+            metricName={metricName}
+            actionLabel="Add"
+            onSubmit={(agg) => {
+              if (!isSelected(agg)) {
+                onToggle(agg);
+              }
+            }}
+          />
         </div>
       )}
     </>

@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect } from "react";
 
-export type MetricAggregation = "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE";
+import type { MetricAggregation } from "@/lib/metric-aggregation";
+
+export type { MetricAggregation };
 
 export interface ColumnConfig {
   id: string; // e.g., "createdAt", "config.lr", "systemMetadata.hostname", "train/loss"

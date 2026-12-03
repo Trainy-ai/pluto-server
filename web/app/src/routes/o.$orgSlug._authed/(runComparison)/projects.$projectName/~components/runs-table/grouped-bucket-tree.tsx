@@ -1,4 +1,5 @@
 import { Fragment, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import type { MetricAggregation } from "@/lib/metric-aggregation";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -32,7 +33,7 @@ import { useMetricSummaries } from "../../~queries/metric-summaries";
  *  its identity across renders when the caller doesn't supply specs.
  *  Passing a fresh `[]` would rekey the hook's `metrics` input every
  *  render and re-run its wipe/refetch logic pointlessly. */
-const EMPTY_METRIC_SPECS: Array<{ logName: string; aggregation: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE" }> = [];
+const EMPTY_METRIC_SPECS: Array<{ logName: string; aggregation: MetricAggregation }> = [];
 
 /** How many bucket values / runs we ask the server for per page. */
 const PAGE_SIZE = 10;
@@ -182,7 +183,7 @@ interface GroupedBucketTreeProps {
   sortField?: string;
   sortSource?: "system" | "config" | "systemMetadata" | "metric";
   sortDirection?: "asc" | "desc";
-  sortAggregation?: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE";
+  sortAggregation?: MetricAggregation;
   /** Per-column aggregates to compute per bucket. Powers the W&B-style
    *  group-row values shown to the right of the sticky label. Text
    *  columns come back as null slots and the frontend renders them
@@ -191,7 +192,7 @@ interface GroupedBucketTreeProps {
   aggregateColumns?: Array<{
     source: "system" | "config" | "systemMetadata" | "metric";
     field: string;
-    aggregation?: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE";
+    aggregation?: MetricAggregation;
     dataType?: "text" | "number" | "date" | "option";
   }>;
   /** TanStack column-id → `{ idx, kind }`. `idx` is the slot in each
@@ -203,7 +204,7 @@ interface GroupedBucketTreeProps {
    *  leaf-run rows can fire their own metric-summaries fetch and
    *  actually display metric values instead of "-". Flat-mode wires
    *  the equivalent up for `allVisibleRuns` in index.tsx. */
-  metricColumnSpecs?: Array<{ logName: string; aggregation: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE" }>;
+  metricColumnSpecs?: Array<{ logName: string; aggregation: MetricAggregation }>;
 }
 
 interface GroupFilter {
@@ -1614,7 +1615,7 @@ interface BucketRunsProps {
    *  when ClickHouse has data. The flat-table path in index.tsx
    *  already does this for `allVisibleRuns`; the bucket tree needs to
    *  do the equivalent for its own runs. */
-  metricColumnSpecs?: Array<{ logName: string; aggregation: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE" }>;
+  metricColumnSpecs?: Array<{ logName: string; aggregation: MetricAggregation }>;
   /** Active sort — threaded so leaf runs INSIDE a bucket sort by the same
    *  column/direction as the buckets themselves (W&B parity). Omitted → the
    *  runs.list fetch falls back to createdAt DESC. A metric sort routes
@@ -1622,7 +1623,7 @@ interface BucketRunsProps {
   sortField?: string;
   sortSource?: "system" | "config" | "systemMetadata" | "metric";
   sortDirection?: "asc" | "desc";
-  sortAggregation?: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE";
+  sortAggregation?: MetricAggregation;
 }
 
 /** Leaf-level bucket: fetch the runs that fall in this bucket and render

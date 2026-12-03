@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import type { MetricAggregation } from "@/lib/metric-aggregation";
 import { flexRender, type Row, type SortingState } from "@tanstack/react-table";
 
 import {
@@ -417,7 +418,7 @@ export function DataTable({
   // the shape `useMetricSummaries` expects.
   const bucketMetricColumnSpecs = useMemo(
     () => customColumns
-      .filter((c): c is typeof c & { aggregation: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE" } => c.source === "metric" && !!c.aggregation)
+      .filter((c): c is typeof c & { aggregation: MetricAggregation } => c.source === "metric" && !!c.aggregation)
       .map((c) => ({ logName: c.id, aggregation: c.aggregation })),
     [customColumns],
   );

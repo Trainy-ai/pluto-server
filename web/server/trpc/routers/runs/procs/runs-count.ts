@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { metricAggregationSchema } from "../../../../lib/metric-aggregation";
 import { protectedOrgProcedure } from "../../../../lib/trpc";
 import { countRunsWithSearch } from "../../../../lib/run-search";
 import { buildFieldFilterConditions, buildSystemFilterConditions } from "./list-runs";
@@ -29,7 +30,7 @@ const fieldFilterSchema = z.object({
 
 const metricFilterSchema = z.object({
   logName: z.string(),
-  aggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]),
+  aggregation: metricAggregationSchema,
   operator: z.string(),
   values: z.array(z.any()),
 });

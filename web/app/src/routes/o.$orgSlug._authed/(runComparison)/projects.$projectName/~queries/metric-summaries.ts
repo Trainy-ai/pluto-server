@@ -1,4 +1,5 @@
 import { trpc } from "@/utils/trpc";
+import type { MetricAggregation } from "@/lib/metric-aggregation";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef } from "react";
 
@@ -113,7 +114,7 @@ export function useMetricSummaries(
   orgId: string,
   projectName: string,
   runIds: string[],
-  metrics: { logName: string; aggregation: "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE" }[],
+  metrics: { logName: string; aggregation: MetricAggregation }[],
 ) {
   // Accumulator: keeps summaries from all previous fetches so pagination
   // never loses metric values for already-loaded runs.

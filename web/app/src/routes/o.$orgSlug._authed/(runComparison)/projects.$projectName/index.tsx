@@ -24,6 +24,7 @@ import {
 import { useUpdateTags } from "./~queries/update-tags";
 import { useUpdateNotes } from "./~queries/update-notes";
 import { useDistinctColumnKeys, useSearchColumnKeys } from "./~queries/distinct-column-keys";
+import { isMetricAggregation } from "@/lib/metric-aggregation";
 import { useColumnConfig, useBaseColumnOverrides, DEFAULT_COLUMNS, type ColumnConfig, type MetricAggregation } from "./~hooks/use-column-config";
 import { useLocalStorageBool } from "./~hooks/use-local-storage-bool";
 import { useSearchOtherMatches } from "./~hooks/use-search-other-matches";
@@ -376,9 +377,6 @@ function RouteComponent() {
     setPageSize(size);
   }, []);
 
-  // Known metric aggregation suffixes for parsing column table IDs
-  const METRIC_AGGS = new Set(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]);
-
   // Convert TanStack Table sorting state to backend sort param
   const sortParam = useMemo((): SortParam | undefined => {
     if (sorting.length === 0) return undefined;
@@ -410,8 +408,8 @@ function RouteComponent() {
         if (lastDash === -1) return undefined;
         const metricName = field.substring(0, lastDash);
         const agg = field.substring(lastDash + 1);
-        if (METRIC_AGGS.has(agg)) {
-          return { field: metricName, source: "metric", direction, aggregation: agg as MetricAggregation };
+        if (isMetricAggregation(agg)) {
+          return { field: metricName, source: "metric", direction, aggregation: agg };
         }
         return undefined;
       }

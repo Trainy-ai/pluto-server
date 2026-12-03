@@ -27,16 +27,10 @@ import { Check, ChevronRight, Filter, Loader2, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RunFilter, FilterableField, FilterCondition, MetricAggregation } from "@/lib/run-filters";
 import { getOperatorsForType, getDefaultOperator, formatFilterChip } from "@/lib/run-filters";
+import { SUMMARY_AGGREGATION_OPTIONS, formatAggregation, parseTailWindow } from "@/lib/metric-aggregation";
 import { FilterValueInput, type TagSearchContext } from "./filter-value-input";
+import { TailAvgOption } from "./components/tail-avg-option";
 import { generateUuid } from "@/lib/uuid";
-
-const METRIC_AGGREGATIONS: { value: MetricAggregation; label: string }[] = [
-  { value: "LAST", label: "Last" },
-  { value: "MIN", label: "Min" },
-  { value: "MAX", label: "Max" },
-  { value: "AVG", label: "Avg" },
-  { value: "VARIANCE", label: "Variance" },
-];
 
 interface FilterButtonProps {
   filters: RunFilter[];
@@ -192,7 +186,7 @@ export function FilterButton({
     const field: FilterableField = {
       id: metricName,
       source: "metric",
-      label: `${metricName} (${agg})`,
+      label: `${metricName} (${formatAggregation(agg)})`,
       dataType: "number",
       aggregation: agg,
     };
@@ -702,6 +696,9 @@ function FilterMetricExpandableItem({
   showBadge?: boolean;
 }) {
   const activeCount = activeAggregations?.size ?? 0;
+  const activeTailWindows = Array.from(activeAggregations ?? [])
+    .map(parseTailWindow)
+    .filter((w): w is number => w !== null);
 
   return (
     <>
@@ -721,7 +718,7 @@ function FilterMetricExpandableItem({
       </CommandItem>
       {isExpanded && (
         <div className="ml-4 border-l pl-2">
-          {METRIC_AGGREGATIONS.map((agg) => {
+          {SUMMARY_AGGREGATION_OPTIONS.map((agg) => {
             const isActive = activeAggregations?.has(agg.value) ?? false;
             return (
               <CommandItem
@@ -737,6 +734,18 @@ function FilterMetricExpandableItem({
               </CommandItem>
             );
           })}
+          {activeTailWindows.map((window) => (
+            <CommandItem
+              key={`${metricName}-tail-${window}`}
+              value={`metric ${metricName} TAIL_AVG:${window}`}
+              onSelect={() => onSelectAgg(`TAIL_AVG:${window}`)}
+              className="h-7 text-xs"
+            >
+              <Check className="mr-2 h-3 w-3 shrink-0 text-primary" />
+              <span>Tail avg (last {window} steps)</span>
+            </CommandItem>
+          ))}
+          <TailAvgOption metricName={metricName} actionLabel="Filter" onSubmit={onSelectAgg} />
         </div>
       )}
     </>

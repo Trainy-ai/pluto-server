@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { metricAggregationSchema } from "./metric-aggregation";
 
 // Column configuration schema (mirrors ColumnConfig from use-column-config.ts)
 export const ColumnConfigSchema = z.object({
@@ -7,7 +8,7 @@ export const ColumnConfigSchema = z.object({
   label: z.string(),
   customLabel: z.string().optional(),
   backgroundColor: z.string().optional(),
-  aggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]).optional(),
+  aggregation: metricAggregationSchema.optional(),
   isPinned: z.boolean().optional(),
 });
 
@@ -26,7 +27,7 @@ export const FilterSchema = z.object({
   dataType: z.string(),
   operator: z.string(),
   values: z.array(z.any()),
-  aggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]).optional(),
+  aggregation: metricAggregationSchema.optional(),
 });
 
 // Sort schema (mirrors @tanstack/react-table ColumnSort)

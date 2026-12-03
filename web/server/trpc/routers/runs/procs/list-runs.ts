@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { metricAggregationSchema } from "../../../../lib/metric-aggregation";
 import { protectedOrgProcedure } from "../../../../lib/trpc";
 import { sqidEncode } from "../../../../lib/sqid";
 import { searchRunIds, buildRunSearchQuery, type RunSearchMode, type RunSearchParams } from "../../../../lib/run-search";
@@ -31,7 +32,7 @@ const dateFilterSchema = z.object({
 
 const metricFilterSchema = z.object({
   logName: z.string(),
-  aggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]),
+  aggregation: metricAggregationSchema,
   operator: z.string(),
   values: z.array(z.any()),
 });
@@ -252,7 +253,7 @@ export const listRunsProcedure = protectedOrgProcedure
       // Keyset cursor for sorted queries (opaque string: "sortValue::id")
       sortCursor: z.string().optional(),
       // Metric-specific sort params (when sortSource === "metric")
-      sortAggregation: z.enum(["MIN", "MAX", "AVG", "LAST", "VARIANCE"]).optional(),
+      sortAggregation: metricAggregationSchema.optional(),
       // Metric filters (applied via ClickHouse HAVING clauses)
       metricFilters: z.array(metricFilterSchema).optional(),
       // System filters (name, status, tags, creator.name — full operator semantics)

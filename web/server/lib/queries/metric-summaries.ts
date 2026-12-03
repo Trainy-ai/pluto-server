@@ -9,12 +9,14 @@
  */
 
 import type { clickhouse } from "../clickhouse";
+import { parseTailWindow, type MetricAggregation, type SummaryAggregation } from "../metric-aggregation";
 import { validateRe2Regex } from "../regex-validation";
+import { getLogGroupName } from "../utilts";
 
-export type MetricAggregation = "MIN" | "MAX" | "AVG" | "LAST" | "VARIANCE";
+export type { MetricAggregation };
 
 /** SQL expression for each aggregation type (applied on top of AggregatingMergeTree partial state) */
-function aggExpression(agg: MetricAggregation): string {
+function aggExpression(agg: SummaryAggregation): string {
   switch (agg) {
     case "MIN":
       return "min(min_value)";
@@ -27,6 +29,66 @@ function aggExpression(agg: MetricAggregation): string {
     case "VARIANCE":
       return "(sum(sum_sq_value)/sum(count_value)) - pow(sum(sum_value)/sum(count_value), 2)";
   }
+}
+
+interface PerRunValueOptions {
+  /** Name of the query param holding the metric's logName. */
+  logNameParam: string;
+  logName: string;
+  /** Extra `AND runId ...` predicates restricting which runs are considered. */
+  runFilter: string;
+  queryParams: Record<string, unknown>;
+  /** Unique prefix for any query params this builder adds. */
+  paramPrefix: string;
+}
+
+/**
+ * `SELECT runId, <aggregation> AS value ... GROUP BY runId` for one metric —
+ * one row per run that has the metric. Summary aggregations read the
+ * pre-computed row; a tail average reads the run's last N steps from raw.
+ */
+function perRunValueQuery(agg: MetricAggregation, options: PerRunValueOptions): string {
+  const { logNameParam, logName, runFilter, queryParams, paramPrefix } = options;
+  const summaryScope = `
+    FROM mlop_metric_summaries_v2 FINAL
+    WHERE tenantId = {tenantId: String}
+      AND projectName = {projectName: String}
+      AND logName = {${logNameParam}: String}
+      ${runFilter}
+    GROUP BY runId`;
+
+  const window = parseTailWindow(agg);
+  if (window === null) {
+    return `SELECT runId, ${aggExpression(agg as SummaryAggregation)} AS value ${summaryScope}`;
+  }
+
+  const windowParam = `${paramPrefix}_window`;
+  const logGroupParam = `${paramPrefix}_logGroup`;
+  queryParams[windowParam] = window;
+  queryParams[logGroupParam] = getLogGroupName(logName) ?? "";
+  const n = `{${windowParam}: UInt64}`;
+  // Each run's window is (maxStep - N, maxStep], anchored on the summary row's
+  // max_step. The window lies within the run's last two N-wide step buckets, and
+  // `(runId, intDiv(step, N)) IN (...)` is a set over primary-key columns, so
+  // ClickHouse reads roughly one granule per run instead of the metric's
+  // whole history. The join then applies the exact per-run bounds.
+  const bounds = `SELECT runId, max(max_step) AS maxStep ${summaryScope}`;
+  return `
+    SELECT m.runId AS runId, avg(m.value) AS value
+    FROM mlop_metrics_v2 AS m FINAL
+    INNER JOIN (${bounds}) AS b ON m.runId = b.runId
+    WHERE m.tenantId = {tenantId: String}
+      AND m.projectName = {projectName: String}
+      AND m.logGroup = {${logGroupParam}: String}
+      AND m.logName = {${logNameParam}: String}
+      AND (m.runId, intDiv(m.step, ${n})) IN (
+        SELECT runId, arrayJoin([bucket, toUInt64(if(bucket > 0, bucket - 1, 0))])
+        FROM (SELECT runId, intDiv(maxStep, ${n}) AS bucket FROM (${bounds}))
+      )
+      AND m.step + ${n} > b.maxStep
+      AND m.step <= b.maxStep
+      AND isFinite(m.value)
+    GROUP BY m.runId`;
 }
 
 // ---------------------------------------------------------------------------
@@ -61,12 +123,52 @@ export async function queryMetricSummariesBatch(
     return new Map();
   }
 
+  const resultMap = new Map<number, Map<string, number>>();
+  const setValue = (runId: number, key: string, value: number) => {
+    if (!resultMap.has(runId)) {
+      resultMap.set(runId, new Map());
+    }
+    resultMap.get(runId)!.set(key, value);
+  };
+
+  const tailSpecs = new Map<string, MetricSpec>();
+  const summarySpecs: { logName: string; aggregation: SummaryAggregation }[] = [];
+  for (const m of metrics) {
+    if (parseTailWindow(m.aggregation) === null) {
+      summarySpecs.push({ logName: m.logName, aggregation: m.aggregation as SummaryAggregation });
+    } else {
+      tailSpecs.set(`${m.logName}|${m.aggregation}`, m);
+    }
+  }
+
+  // Tail averages read raw rows, one query per (metric, window).
+  const tailQueries = Array.from(tailSpecs.entries()).map(async ([key, spec]) => {
+    const tailParams: Record<string, unknown> = { tenantId: organizationId, projectName, runIds, logName: spec.logName };
+    const tailQuery = perRunValueQuery(spec.aggregation, {
+      logNameParam: "logName",
+      logName: spec.logName,
+      runFilter: "AND runId IN ({runIds: Array(UInt64)})",
+      queryParams: tailParams,
+      paramPrefix: "tail",
+    });
+    const tailResult = await ch.query(tailQuery, tailParams);
+    const tailRows = (await tailResult.json()) as { runId: string; value: number }[];
+    for (const row of tailRows) {
+      setValue(Number(row.runId), key, row.value);
+    }
+  });
+
+  if (summarySpecs.length === 0) {
+    await Promise.all(tailQueries);
+    return resultMap;
+  }
+
   // Collect unique logNames from all requested specs
-  const logNames = [...new Set(metrics.map((m) => m.logName))];
+  const logNames = [...new Set(summarySpecs.map((m) => m.logName))];
 
   // Build which aggregations are needed per logName for result mapping
-  const specsByLogName = new Map<string, Set<MetricAggregation>>();
-  for (const m of metrics) {
+  const specsByLogName = new Map<string, Set<SummaryAggregation>>();
+  for (const m of summarySpecs) {
     if (!specsByLogName.has(m.logName)) {
       specsByLogName.set(m.logName, new Set());
     }
@@ -98,7 +200,7 @@ export async function queryMetricSummariesBatch(
     GROUP BY runId, logName
   `;
 
-  const result = await ch.query(query, queryParams);
+  const [result] = await Promise.all([ch.query(query, queryParams), ...tailQueries]);
   // ClickHouse serializes UInt64 as JSON string (to avoid Number.MAX_SAFE_INTEGER precision loss).
   // We coerce to number below when building the Map key.
   const rows = (await result.json()) as {
@@ -112,7 +214,7 @@ export async function queryMetricSummariesBatch(
   }[];
 
   // Map column names to aggregation types
-  const aggToCol: Record<MetricAggregation, "min_val" | "max_val" | "avg_val" | "last_val" | "var_val"> = {
+  const aggToCol: Record<SummaryAggregation, "min_val" | "max_val" | "avg_val" | "last_val" | "var_val"> = {
     MIN: "min_val",
     MAX: "max_val",
     AVG: "avg_val",
@@ -120,19 +222,14 @@ export async function queryMetricSummariesBatch(
     VARIANCE: "var_val",
   };
 
-  const resultMap = new Map<number, Map<string, number>>();
   for (const row of rows) {
     const runId = Number(row.runId);
-    if (!resultMap.has(runId)) {
-      resultMap.set(runId, new Map());
-    }
-    const runMap = resultMap.get(runId)!;
 
     // Only include aggregations that were actually requested for this logName
     const requestedAggs = specsByLogName.get(row.metric_name);
     if (requestedAggs) {
       for (const agg of requestedAggs) {
-        runMap.set(`${row.metric_name}|${agg}`, row[aggToCol[agg]] as number);
+        setValue(runId, `${row.metric_name}|${agg}`, row[aggToCol[agg]] as number);
       }
     }
   }
@@ -888,22 +985,10 @@ export async function queryMetricSortedRunIds(
     queryParams.candidateRunIds = candidateRunIds;
   }
 
-  // Build HAVING clause for metric filters
-  const havingClauses: string[] = [];
-  if (metricFilters && metricFilters.length > 0) {
-    for (let i = 0; i < metricFilters.length; i++) {
-      const mf = metricFilters[i];
-      const logNameParam = `mf_logName_${i}`;
-      queryParams[logNameParam] = mf.logName;
-
-      // For each metric filter, add a subquery-based HAVING condition
-      // We check it via a separate correlated condition
-      const aggExpr = aggExpression(mf.aggregation);
-      const cond = buildMetricFilterCondition(aggExpr, mf.operator, mf.values, queryParams, `mf_${i}`);
-      if (cond) {
-        havingClauses.push(cond);
-      }
-    }
+  if (metricFilters) {
+    metricFilters.forEach((mf, i) => {
+      queryParams[`mf_logName_${i}`] = mf.logName;
+    });
   }
 
   // If metric filters target different logNames than the sort logName,
@@ -917,20 +1002,17 @@ export async function queryMetricSortedRunIds(
     for (let i = 0; i < metricFilters.length; i++) {
       const mf = metricFilters[i];
       const logNameParam = `mf_logName_${i}`;
-      const aggExpr = aggExpression(mf.aggregation);
-      const havingCond = buildMetricFilterCondition(aggExpr, mf.operator, mf.values, queryParams, `mf_${i}`);
-      if (!havingCond) continue;
+      const cond = buildMetricFilterCondition("value", mf.operator, mf.values, queryParams, `mf_${i}`);
+      if (!cond) continue;
 
-      filterSubqueries.push(`
-        SELECT runId
-        FROM mlop_metric_summaries_v2 FINAL
-        WHERE tenantId = {tenantId: String}
-          AND projectName = {projectName: String}
-          AND logName = {${logNameParam}: String}
-          ${candidateFilter}
-        GROUP BY runId
-        HAVING ${havingCond}
-      `);
+      const perRun = perRunValueQuery(mf.aggregation, {
+        logNameParam,
+        logName: mf.logName,
+        runFilter: candidateFilter,
+        queryParams,
+        paramPrefix: `mf_${i}`,
+      });
+      filterSubqueries.push(`SELECT runId FROM (${perRun}) WHERE ${cond}`);
     }
     if (filterSubqueries.length > 0) {
       filterCTE = `filtered_runs AS (
@@ -943,21 +1025,19 @@ export async function queryMetricSortedRunIds(
     ? "AND runId IN (SELECT runId FROM filtered_runs)"
     : "";
 
-  const sortAggExpr = aggExpression(sortAggregation);
+  const sortPerRun = perRunValueQuery(sortAggregation, {
+    logNameParam: "sortLogName",
+    logName: sortLogName,
+    runFilter: `${candidateFilter} ${filterJoin}`,
+    queryParams,
+    paramPrefix: "sort",
+  });
 
   const query = `
     WITH ${filterCTE}
     sorted AS (
-      SELECT
-        runId,
-        ${sortAggExpr} AS sort_value
-      FROM mlop_metric_summaries_v2 FINAL
-      WHERE tenantId = {tenantId: String}
-        AND projectName = {projectName: String}
-        AND logName = {sortLogName: String}
-        ${candidateFilter}
-        ${filterJoin}
-      GROUP BY runId
+      SELECT runId, value AS sort_value
+      FROM (${sortPerRun})
       ORDER BY sort_value ${sortDirection}
       LIMIT {limit: UInt32}
       OFFSET {offset: UInt32}
@@ -1167,20 +1247,17 @@ export async function queryMetricFilteredRunIds(
     const logNameParam = `mf_logName_${i}`;
     queryParams[logNameParam] = mf.logName;
 
-    const aggExpr = aggExpression(mf.aggregation);
-    const havingCond = buildMetricFilterCondition(aggExpr, mf.operator, mf.values, queryParams, `mf_${i}`);
-    if (!havingCond) continue;
+    const cond = buildMetricFilterCondition("value", mf.operator, mf.values, queryParams, `mf_${i}`);
+    if (!cond) continue;
 
-    subqueries.push(`
-      SELECT runId
-      FROM mlop_metric_summaries_v2 FINAL
-      WHERE tenantId = {tenantId: String}
-        AND projectName = {projectName: String}
-        AND logName = {${logNameParam}: String}
-        ${candidateFilter}
-      GROUP BY runId
-      HAVING ${havingCond}
-    `);
+    const perRun = perRunValueQuery(mf.aggregation, {
+      logNameParam,
+      logName: mf.logName,
+      runFilter: candidateFilter,
+      queryParams,
+      paramPrefix: `mf_${i}`,
+    });
+    subqueries.push(`SELECT runId FROM (${perRun}) WHERE ${cond}`);
   }
 
   if (subqueries.length === 0) return [];
@@ -1225,17 +1302,13 @@ export async function queryRunMetricValuesByLogName(
     queryParams.candidateRunIds = candidateRunIds;
   }
 
-  const query = `
-    SELECT
-      runId,
-      ${aggExpression(aggregation)} AS value
-    FROM mlop_metric_summaries_v2 FINAL
-    WHERE tenantId = {tenantId: String}
-      AND projectName = {projectName: String}
-      AND logName = {logName: String}
-      ${candidateFilter}
-    GROUP BY runId
-  `;
+  const query = perRunValueQuery(aggregation, {
+    logNameParam: "logName",
+    logName,
+    runFilter: candidateFilter,
+    queryParams,
+    paramPrefix: "value",
+  });
 
   const result = await ch.query(query, queryParams);
   return (await result.json()) as { runId: number; value: number }[];
