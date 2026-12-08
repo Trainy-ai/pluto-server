@@ -24,6 +24,7 @@ import {
   queryRunDetails,
   queryAllProjects,
 } from "../lib/queries";
+import { runCreatorSelect } from "../lib/queries/run-details";
 import { triggerLinearSyncForTags } from "../lib/linear-sync";
 import { resolveForkParent, validateForkStep } from "../lib/fork-helpers";
 import {
@@ -1855,6 +1856,11 @@ router.openapi(validateApiKeyRoute, async (c) => {
 });
 
 // ============= Get Run Details =============
+const RunCreatorSchema = z.object({
+  name: z.string().openapi({ description: "Display name of the user who created the run" }),
+  email: z.string().openapi({ description: "Email of the user who created the run" }),
+}).openapi("RunCreator", { description: "The user who created the run (the owner of the API key used to create it)" });
+
 const getRunDetailsRoute = createRoute({
   method: "get",
   path: "/details/{runId}",
@@ -1890,6 +1896,7 @@ const getRunDetailsRoute = createRoute({
             externalId: z.string().nullable(),
             forkedFromRunId: z.number().nullable(),
             forkStep: z.number().nullable(),
+            creator: RunCreatorSchema,
             logNames: z.array(z.object({
               logName: z.string(),
               logType: z.string(),
@@ -1939,6 +1946,7 @@ router.openapi(getRunDetailsRoute, async (c) => {
     externalId: run.externalId,
     forkedFromRunId: run.forkedFromRunId,
     forkStep: run.forkStep,
+    creator: run.creator,
     logNames: run.logNames,
   }, 200);
 });
@@ -1980,6 +1988,7 @@ const getRunByDisplayIdRoute = createRoute({
             statusUpdated: z.string().nullable(),
             projectName: z.string(),
             externalId: z.string().nullable(),
+            creator: RunCreatorSchema,
             logNames: z.array(z.object({
               logName: z.string(),
               logType: z.string(),
@@ -2032,6 +2041,7 @@ router.openapi(getRunByDisplayIdRoute, async (c) => {
     },
     include: {
       project: { select: { name: true, runPrefix: true } },
+      creator: { select: runCreatorSelect },
       logs: {
         select: { logName: true, logType: true, logGroup: true },
         take: 1000,
@@ -2074,6 +2084,7 @@ router.openapi(getRunByDisplayIdRoute, async (c) => {
     statusUpdated: run.statusUpdated?.toISOString() ?? null,
     projectName: run.project.name,
     externalId: run.externalId,
+    creator: { name: run.creator.name, email: run.creator.email },
     logNames: run.logs.map((log) => ({
       logName: log.logName,
       logType: log.logType,

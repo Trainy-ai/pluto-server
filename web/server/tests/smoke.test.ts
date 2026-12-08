@@ -6461,6 +6461,11 @@ describe('SDK API Endpoints (with API Key)', () => {
         expect(details.number).toBeDefined();
         expect(details.name).toBeDefined();
         expect(details.status).toBeDefined();
+        // The creator is the user who owns the API key that created the run.
+        expect(details.creator).toEqual({
+          name: expect.any(String),
+          email: process.env.TEST_USER_EMAIL || 'test-smoke@mlop.local',
+        });
       });
 
       it('Test 23.8: GET /details/by-display-id resolves display ID to run', async () => {
@@ -6492,6 +6497,20 @@ describe('SDK API Endpoints (with API Key)', () => {
         const details = await lookupResponse.json();
         expect(details.id).toBe(numericRunId);
         expect(details.displayId).toBe(displayId);
+
+        // Same creator shape as GET /details/{runId}
+        const byIdResponse = await makeRequest(`/api/runs/details/${numericRunId}`, {
+          headers: {
+            'Authorization': `Bearer ${TEST_API_KEY}`,
+          },
+        });
+        expect(byIdResponse.status).toBe(200);
+        const byId = await byIdResponse.json();
+        expect(details.creator).toEqual({
+          name: expect.any(String),
+          email: process.env.TEST_USER_EMAIL || 'test-smoke@mlop.local',
+        });
+        expect(details.creator).toEqual(byId.creator);
       });
 
       it('Test 23.9: GET /details/by-display-id returns 404 for nonexistent display ID', async () => {

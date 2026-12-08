@@ -29,12 +29,21 @@ export interface RunDetails {
   externalId: string | null;
   forkedFromRunId: number | null;
   forkStep: number | null;
+  creator: RunCreator;
   logNames: {
     logName: string;
     logType: string;
     logGroup: string | null;
   }[];
 }
+
+export interface RunCreator {
+  name: string;
+  email: string;
+}
+
+/** Prisma `select` for the user who created a run (same fields the web UI shows). */
+export const runCreatorSelect = { name: true, email: true } as const;
 
 /**
  * Get full run details including metadata and available log names.
@@ -62,6 +71,7 @@ export async function queryRunDetails(
     where: whereClause,
     include: {
       project: { select: { name: true, runPrefix: true } },
+      creator: { select: runCreatorSelect },
       logs: {
         select: { logName: true, logType: true, logGroup: true },
         // Limit to 1000 unique log names - sufficient for all practical use cases.
@@ -97,6 +107,7 @@ export async function queryRunDetails(
     externalId: run.externalId,
     forkedFromRunId: run.forkedFromRunId != null ? Number(run.forkedFromRunId) : null,
     forkStep: run.forkStep != null ? Number(run.forkStep) : null,
+    creator: { name: run.creator.name, email: run.creator.email },
     logNames: run.logs.map((log) => ({
       logName: log.logName,
       logType: log.logType,
